@@ -2,7 +2,7 @@
 <!-- The mark: a conductor's baton whose tip sends out two signal arcs — the
      beat it gives and the remote control it is. The arcs carry the ecosystem
      palette (the music web client's playback blue → authoring teal); the
-     baton is an off-white tapered shaft with a pear-shaped cork handle.
+     baton is an off-white tapered shaft with a plain wooden grip.
      Everything stays inside the 66dp adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -43,11 +43,11 @@
         android:rotation="45">
         <!-- Tapered shaft. -->
         <path
-            android:pathData="M62.9,44.9 L61.6,76 L66.4,76 L65.1,44.9 A1.1,1.1 0 0 0 62.9,44.9 Z"
+            android:pathData="M62.8,45 L61.6,80 L66.4,80 L65.2,45 A1.2,1.2 0 0 0 62.8,45 Z"
             android:fillColor="#FFECEFF4" />
-        <!-- Cork handle. -->
+        <!-- Handle: a plain wooden grip. -->
         <path
-            android:pathData="M61.4,74 C61.4,78 58,80 58,84.2 C58,87.6 60.6,90 64,90 C67.4,90 70,87.6 70,84.2 C70,80 66.6,78 66.6,74 Z"
-            android:fillColor="#FFD9A66C" />
+            android:pathData="M61,77 L60.4,86.4 A3.6,3.6 0 0 0 67.6,86.4 L67,77 A3,3 0 0 0 61,77 Z"
+            android:fillColor="#FFB9773C" />
     </group>
 </vector>
