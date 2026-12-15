@@ -76,6 +76,14 @@ class SerializationTest {
     }
 
     @Test
+    fun `position report names its track`() {
+        assertEquals(
+            "{\"type\":\"position_report\",\"position_ms\":1500,\"track_id\":7}",
+            ProtocolJson.encodeToString<Action>(Action.PositionReport(positionMs = 1500, trackId = 7)),
+        )
+    }
+
+    @Test
     fun `preset action carries ordered ids`() {
         assertEquals(
             "{\"type\":\"set_active_presets\",\"preset_ids\":[\"cave\",\"radio\"]}",

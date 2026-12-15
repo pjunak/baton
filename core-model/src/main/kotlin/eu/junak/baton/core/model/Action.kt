@@ -45,7 +45,9 @@ sealed interface Action {
 
     @Serializable
     @SerialName("position_report")
-    data class PositionReport(val positionMs: Int) : Action
+    /** [trackId] names the track the position belongs to, so the server can
+     *  drop a report that crossed a track change. */
+    data class PositionReport(val positionMs: Int, val trackId: Int? = null) : Action
 
     // --- ambient lane -----------------------------------------------------
 
