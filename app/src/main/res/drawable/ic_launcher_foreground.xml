@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The mark: a conductor's baton whose tip sends out two signal arcs — the
-     beat it gives and the remote control it is. The arcs carry the ecosystem
-     palette (the music web client's playback blue → authoring teal); the
-     baton is an off-white tapered shaft with a plain wooden grip.
+     beat it gives and the remote control it is. The baton is a white tapered
+     shaft with an ebony bulb handle; it needs the launcher background (or
+     another mid-tone surface) behind it for the handle to show.
      Everything stays inside the 66dp adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
@@ -14,27 +13,16 @@
     <!-- Signal arcs, centred on the baton tip. -->
     <path
         android:pathData="M65.1,35.1 A9,9 0 0 1 72.9,42.9"
-        android:strokeColor="#FF6AA6FF"
+        android:strokeColor="#FFFFFFFF"
         android:strokeWidth="3.8"
         android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <path
         android:pathData="M66,27.6 A16.5,16.5 0 0 1 80.4,42"
+        android:strokeColor="#B3FFFFFF"
         android:strokeWidth="3.8"
         android:strokeLineCap="round"
-        android:fillColor="#00000000">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:type="linear"
-                android:startX="66"
-                android:startY="27.6"
-                android:endX="80.4"
-                android:endY="42">
-                <item android:offset="0" android:color="#FF4FB9DD" />
-                <item android:offset="1" android:color="#FF3FC7C2" />
-            </gradient>
-        </aapt:attr>
-    </path>
+        android:fillColor="#00000000" />
 
     <!-- Baton, drawn upright and tilted 45° about its tip. -->
     <group
@@ -43,11 +31,18 @@
         android:rotation="45">
         <!-- Tapered shaft. -->
         <path
-            android:pathData="M62.8,45 L61.6,80 L66.4,80 L65.2,45 A1.2,1.2 0 0 0 62.8,45 Z"
-            android:fillColor="#FFECEFF4" />
-        <!-- Handle: a plain wooden grip. -->
+            android:pathData="M62.8,45 L61.6,78 L66.4,78 L65.2,45 A1.2,1.2 0 0 0 62.8,45 Z"
+            android:fillColor="#FFFFFFFF" />
+        <!-- Ebony bulb handle, narrowing into the shaft. -->
         <path
-            android:pathData="M61,77 L60.4,86.4 A3.6,3.6 0 0 0 67.6,86.4 L67,77 A3,3 0 0 0 61,77 Z"
-            android:fillColor="#FFB9773C" />
+            android:pathData="M61.4,74 C61.4,78 58,80 58,84.2 C58,87.6 60.6,90 64,90 C67.4,90 70,87.6 70,84.2 C70,80 66.6,78 66.6,74 Z"
+            android:fillColor="#FF16181D" />
+        <!-- Gloss on the bulb. -->
+        <path
+            android:pathData="M60.6,84 C60.6,82.2 61.4,81 62.4,79.8"
+            android:strokeColor="#FF5C6370"
+            android:strokeWidth="1.3"
+            android:strokeLineCap="round"
+            android:fillColor="#00000000" />
     </group>
 </vector>
