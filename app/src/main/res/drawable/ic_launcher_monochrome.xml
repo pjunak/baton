@@ -7,26 +7,26 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M61.3,37.1 A11,11 0 0 1 70.9,46.7"
+        android:pathData="M65.1,35.1 A9,9 0 0 1 72.9,42.9"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="4.4"
+        android:strokeWidth="3.8"
         android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <path
-        android:pathData="M62.4,28.2 A20,20 0 0 1 79.8,45.6"
+        android:pathData="M66,27.6 A16.5,16.5 0 0 1 80.4,42"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="4.4"
+        android:strokeWidth="3.8"
         android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <group
-        android:pivotX="60"
-        android:pivotY="48"
+        android:pivotX="64"
+        android:pivotY="44"
         android:rotation="45">
         <path
-            android:pathData="M58.5,49 L57.3,78 L62.7,78 L61.5,49 A1.5,1.5 0 0 0 58.5,49 Z"
+            android:pathData="M62.9,44.9 L61.6,76 L66.4,76 L65.1,44.9 A1.1,1.1 0 0 0 62.9,44.9 Z"
             android:fillColor="#FFFFFFFF" />
         <path
-            android:pathData="M60,74.5 C63,74.5 64.6,79 64.6,82.4 A4.6,4.6 0 0 1 55.4,82.4 C55.4,79 57,74.5 60,74.5 Z"
+            android:pathData="M61.4,74 C61.4,78 58,80 58,84.2 C58,87.6 60.6,90 64,90 C67.4,90 70,87.6 70,84.2 C70,80 66.6,78 66.6,74 Z"
             android:fillColor="#FFFFFFFF" />
     </group>
 </vector>
