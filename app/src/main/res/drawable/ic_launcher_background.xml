@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launcher icon background: the ecosystem palette (the music web client's
-     playback blue → authoring teal), deepened so the white shaft and the
-     ebony handle both stand out against it. -->
+<!-- Launcher icon background: deep obsidian-midnight console tile with a soft
+     playback-blue (#6AA6FF) ambient bloom matching Baton's ActiveAccent. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -12,12 +11,26 @@
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="24"
-                android:startY="84"
-                android:endX="84"
-                android:endY="24">
-                <item android:offset="0" android:color="#FF2FA39F" />
-                <item android:offset="1" android:color="#FF3F7FE8" />
+                android:startX="20"
+                android:startY="88"
+                android:endX="88"
+                android:endY="20">
+                <item android:offset="0" android:color="#FF0B0E15" />
+                <item android:offset="0.52" android:color="#FF131A29" />
+                <item android:offset="1" android:color="#FF1B2945" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M62,9 A34,34 0 1 1 62,77 A34,34 0 1 1 62,9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="62"
+                android:centerY="43"
+                android:gradientRadius="34">
+                <item android:offset="0" android:color="#526AA6FF" />
+                <item android:offset="0.55" android:color="#174A86E8" />
+                <item android:offset="1" android:color="#000B0E15" />
             </gradient>
         </aapt:attr>
     </path>

@@ -61,7 +61,7 @@ fun SetupScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // The mark's ebony handle needs the launcher tile behind it.
+                // Compose the adaptive launcher layers into a circular badge matching the home screen.
                 Box(
                     modifier = Modifier
                         .size(96.dp)
