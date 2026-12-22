@@ -289,8 +289,9 @@ private fun QueueList(
         QueueCallbacks(
             onMove = viewModel::moveQueueItem,
             onJump = viewModel::jumpToQueue,
-            onRemove = { viewModel.removeFromQueue(it) },
+            onRemove = viewModel::removeFromQueue,
             onClear = { viewModel.clearQueue() },
+            onRetry = viewModel::retryQueue,
             coverUrl = viewModel::coverUrl,
         )
     }, modifier, contentPadding, beforeQueue)
@@ -298,9 +299,10 @@ private fun QueueList(
 
 internal data class QueueCallbacks(
     val onMove: (Int, Int, List<Int>?) -> Unit,
-    val onJump: (Int) -> Unit,
-    val onRemove: (Int) -> Unit,
+    val onJump: (Int, List<Int>) -> Unit,
+    val onRemove: (Int, List<Int>) -> Unit,
     val onClear: () -> Unit,
+    val onRetry: () -> Unit,
     val coverUrl: (Int) -> String?,
 )
 
@@ -411,7 +413,15 @@ internal fun QueueListContent(
 
 private fun LazyListScope.queueContent(ui: ConsoleViewModel.UiState, actions: QueueCallbacks, dragState: QueueDragState) {
     if (ui.queue.isEmpty()) return
+    val displayed = ui.queue.map { it.trackId }
     item { QueueHeader(ui.queue.size, enabled = ui.connected, onClear = actions.onClear) }
+    if (ui.queueLoadFailed) {
+        item {
+            TextButton(onClick = actions.onRetry, enabled = ui.connected) {
+                Text(stringResource(R.string.console_retry_titles))
+            }
+        }
+    }
     itemsIndexed(ui.queue, key = { index, entry -> "q:$index:${entry.trackId}" }) { index, entry ->
         QueueRow(
             entry = entry,
@@ -420,9 +430,9 @@ private fun LazyListScope.queueContent(ui: ConsoleViewModel.UiState, actions: Qu
             dragState = dragState,
             coverUrl = actions.coverUrl(entry.trackId),
             enabled = ui.connected,
-            onPlay = { actions.onJump(index) },
-            onMove = { from, to -> actions.onMove(from, to, null) },
-            onRemove = { actions.onRemove(index) },
+            onPlay = { actions.onJump(index, displayed) },
+            onMove = { from, to -> actions.onMove(from, to, displayed) },
+            onRemove = { actions.onRemove(index, displayed) },
         )
     }
 }

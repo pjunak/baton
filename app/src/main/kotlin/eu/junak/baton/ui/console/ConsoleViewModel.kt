@@ -14,6 +14,7 @@ import eu.junak.baton.core.sync.ConnectionStatus
 import eu.junak.baton.core.sync.SyncClient
 import eu.junak.baton.settings.AppPreferences
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -70,13 +71,20 @@ class ConsoleViewModel @Inject constructor(
         val loop: LoopMode = LoopMode.OFF,
         val shuffle: ShuffleMode = ShuffleMode.OFF,
         val queue: List<QueueEntry> = emptyList(),
+        val queueLoadFailed: Boolean = false,
     )
 
     private val trackCache = mutableMapOf<Int, Track>()
     private val nowPlaying = MutableStateFlow<Track?>(null)
     /** Metadata-only subscription for the dock; it must not start the Console position ticker. */
     val currentTrack: StateFlow<Track?> = nowPlaying.asStateFlow()
-    private val queueEntries = MutableStateFlow<List<QueueEntry>>(emptyList())
+    private data class QueueDetails(val rows: List<QueueEntry>, val failed: Boolean = false)
+    private val queueEntries = MutableStateFlow(QueueDetails(emptyList()))
+    private val queueRetry = MutableStateFlow(0)
+
+    fun retryQueue() {
+        queueRetry.value++
+    }
 
     /** Dead-reckoned position: snapped to the server on each report, ticked locally between. */
     private val position = MutableStateFlow(0)
@@ -142,7 +150,8 @@ class ConsoleViewModel @Inject constructor(
                 durationMs = ((track?.lengthS ?: 0.0) * 1000).toInt(),
                 loop = state?.ambient?.loop ?: LoopMode.OFF,
                 shuffle = state?.ambient?.shuffle ?: ShuffleMode.OFF,
-                queue = queue,
+                queue = queue.rows,
+                queueLoadFailed = queue.failed,
             )
         }
             .combine(appPreferences.keepConsoleAwake) { ui, keepAwake ->
@@ -182,10 +191,13 @@ class ConsoleViewModel @Inject constructor(
 
     private fun observeQueue() {
         viewModelScope.launch {
-            syncClient.state
-                .map { it?.ambient?.queue ?: emptyList() }
-                .distinctUntilChanged()
-                .collect { ids -> queueEntries.value = resolveQueue(ids) }
+            combine(syncClient.liveState, queueRetry) { live, attempt ->
+                live?.ambient?.queue to attempt
+            }.distinctUntilChanged().collectLatest { (ids, _) ->
+                if (ids == null) return@collectLatest
+                queueEntries.value = QueueDetails(ids.map { QueueEntry(it, trackCache[it]) })
+                queueEntries.value = resolveQueue(ids)
+            }
         }
     }
 
@@ -204,28 +216,32 @@ class ConsoleViewModel @Inject constructor(
         return runCatching { libraryApi.track(id) }.getOrNull()?.also { trackCache[id] = it }
     }
 
-    /** Batch-resolve queue ids (one round trip for the misses), preserving order and duplicates. */
-    private suspend fun resolveQueue(ids: List<Int>): List<QueueEntry> {
-        if (ids.isEmpty()) return emptyList()
-        val missing = ids.filter { it !in trackCache }.distinct()
-        if (missing.isNotEmpty()) {
-            runCatching { libraryApi.tracks(missing.joinToString(",")) }
-                .getOrNull()
-                ?.forEach { trackCache[it.id] = it }
+    /** Preserve every slot while fetching distinct misses within the server limit. */
+    private suspend fun resolveQueue(ids: List<Int>): QueueDetails {
+        var failed = false
+        for (batch in queueRequests(ids, trackCache.keys)) {
+            try {
+                libraryApi.tracks(batch.joinToString(",")).forEach { trackCache[it.id] = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Leave placeholders for this batch and still fetch the rest.
+                failed = true
+            }
         }
-        return ids.map { QueueEntry(it, trackCache[it]) }
+        return QueueDetails(ids.map { QueueEntry(it, trackCache[it]) }, failed)
     }
 
     // --- transport --------------------------------------------------------
 
-    fun skipNext() = syncClient.send(Action.AmbientSkipNext)
+    fun skipNext() = syncClient.send(Action.AmbientSkipNext())
 
     fun skipPrevious() = syncClient.send(Action.AmbientSkipPrev)
 
     fun seekTo(positionMs: Int) {
         val clamped = positionMs.coerceAtLeast(0)
-        position.value = clamped // optimistic: move the thumb now, the server will confirm
-        syncClient.send(seekAction(syncClient.state.value, clamped))
+        val live = syncClient.liveState.value ?: return
+        if (syncClient.send(seekAction(live, clamped))) position.value = clamped
     }
 
     fun cycleShuffle() {
@@ -251,25 +267,25 @@ class ConsoleViewModel @Inject constructor(
     fun clearQueue() = syncClient.send(Action.AmbientClearQueue)
 
     /** Play an exact queue slot now; the server atomically preserves only its tail. */
-    fun jumpToQueue(index: Int) {
-        val ids = syncClient.state.value?.ambient?.queue ?: return
-        if (index !in ids.indices) return
-        syncClient.send(Action.AmbientJumpQueue(position = index))
+    fun jumpToQueue(index: Int, expectedQueue: List<Int>) {
+        val ids = syncClient.liveState.value?.ambient?.queue ?: return
+        if (ids != expectedQueue || index !in ids.indices) return
+        syncClient.send(Action.AmbientJumpQueue(position = index, expectedQueue = ids))
     }
 
     /** Remove the slot at [index] — index-based so duplicate track ids in the queue stay unambiguous. */
-    fun removeFromQueue(index: Int) {
-        val ids = syncClient.state.value?.ambient?.queue ?: return
-        if (index !in ids.indices) return
-        syncClient.send(Action.AmbientSetQueue(ids.toMutableList().apply { removeAt(index) }))
+    fun removeFromQueue(index: Int, expectedQueue: List<Int>) {
+        val ids = syncClient.liveState.value?.ambient?.queue ?: return
+        if (ids != expectedQueue || index !in ids.indices) return
+        syncClient.send(Action.AmbientSetQueue(ids.toMutableList().apply { removeAt(index) }, expectedQueue = ids))
     }
 
     /** Move one queue slot while preserving duplicates and every other slot's order. */
     fun moveQueueItem(fromIndex: Int, toIndex: Int, expectedQueue: List<Int>? = null) {
-        val ids = syncClient.state.value?.ambient?.queue ?: return
+        val ids = syncClient.liveState.value?.ambient?.queue ?: return
         if (syncClient.status.value != ConnectionStatus.CONNECTED) return
         val reordered = moveQueueSlot(ids, fromIndex, toIndex, expectedQueue) ?: return
-        syncClient.send(Action.AmbientSetQueue(reordered))
+        syncClient.send(Action.AmbientSetQueue(reordered, expectedQueue = ids))
     }
 
     /** Cover-art URL for a track id (used by queue rows). */
@@ -291,3 +307,6 @@ internal fun moveQueueSlot(ids: List<Int>, fromIndex: Int, toIndex: Int, expecte
     if (fromIndex !in ids.indices || toIndex !in ids.indices || fromIndex == toIndex) return null
     return ids.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
 }
+
+internal fun queueRequests(ids: List<Int>, cached: Set<Int>): List<List<Int>> =
+    ids.filterNot { it in cached }.distinct().chunked(500)

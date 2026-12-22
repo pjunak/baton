@@ -101,6 +101,8 @@ class MainViewModel @Inject constructor(
     updater: Updater,
 ) : ViewModel() {
     val errors: SharedFlow<String> = syncClient.errors
+    val outputFailed = playbackController.outputFailed
+    fun acknowledgeFailure() = playbackController.acknowledgeFailure()
 
     /** The session died out from under us (expired, or revoked from another
      *  device). The screen routes to re-login — the server URL is kept, so
@@ -171,6 +173,14 @@ fun MainScreen(
     var openOutputPicker by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val playState by viewModel.playState.collectAsStateWithLifecycle()
+    val outputFailed by viewModel.outputFailed.collectAsStateWithLifecycle()
+    val speakerFailure = stringResource(R.string.speaker_failed)
+    LaunchedEffect(outputFailed) {
+        if (outputFailed) {
+            snackbarHostState.showSnackbar(speakerFailure)
+            viewModel.acknowledgeFailure()
+        }
+    }
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val tabState = rememberSaveableStateHolder()

@@ -65,8 +65,9 @@ flows. A connection performs this sequence:
 1. Open `<base>/api/ws` with the shared authenticated client.
 2. Register the stable persisted `client_id`, device name, and protocol version 2 as soon as the
    socket opens, before exposing the connection to action senders.
-3. Accept the `state_snapshot`.
-4. Replace local state on every newer `state_changed` revision.
+3. Enable sends only after registration was queued and the first state on that socket arrived.
+   A restarted server may have a lower initial revision. Failed sends are never replayed.
+4. Accept equal revisions for presence changes and reject older updates on the same connection.
 5. Reconnect with bounded exponential backoff and register again.
 
 ViewModels project this state and send typed `Action`s; they do not maintain another playback
@@ -93,7 +94,9 @@ the phone speaker, wired audio, Bluetooth headphones, or Bluetooth speakers.
   offline library. Authoring stays in the web app.
 - **Session:** active mode and its multi-speaker setting, cues, soundboards and loops, EQ presets,
   and interrupts. The setting is saved on the server's mode (`PATCH api/modes/{id}`); its effect
-  returns through `PlayerState.multiple_outputs`.
+  returns through `PlayerState.multiple_outputs`. Changing mode, preset revision or connection
+  cancels the previous load. The Session tab offers reload on failure. Legacy duplicate
+  playlist names in a mode resolve to the lowest ID, as in Music.
 - **Settings:** General / Playback / Updates subtabs for account, server/web link, Keep Console
   awake, app version, and updater state. Tabs support taps and horizontal paging.
 - **Devices:** a Console modal listing connected devices, live output activation, and canonical
@@ -117,9 +120,14 @@ Queue drag gestures belong to the list so they survive scrolling the original ro
 A floating row and insertion marker preview the destination; edge holding scrolls the viewport.
 Only release sends the move. Cancellation, disconnect, or a changed canonical queue discards the
 drag, and dispatch checks the original queue again. Accessible move buttons use the same server
-action path.
+action path. Jumps, moves and removals include the displayed list as
+`expected_queue` so Music can reject an edit if the queue changes in transit.
+Baton sends manual skips without an epoch. Automatic playback events and reports
+can carry the media occurrence's `position_epoch` on protocol v2.
 
-Queue ids are batch-resolved through `GET /api/library/tracks?ids=...`; folder navigation combines
+Queue titles load in batches of at most 500 distinct missing IDs through
+`GET /api/library/tracks?ids=...`. Failed batches leave the other titles visible and can
+be retried. Folder navigation combines
 `GET /api/library/folders` with `GET /api/library/tree?path=...`. These endpoints are already part
 of the sibling server contract.
 
@@ -149,6 +157,10 @@ starting audio, so a delayed prepare callback cannot revive a removed output.
 - a media-style notification with metadata, artwork, transport, and a Stop speaker action;
 - transient `MediaPlayer` instances for overlapping `sfx_fired` events;
 - Media3 audio focus, becoming-noisy handling, and network wake mode.
+
+The session exposes only server-routed transport commands and metadata reads.
+A failed speaker start or player error releases the role and shows how to retry.
+A failed cover fetch remains eligible for a later refresh.
 
 When another app takes the audio for good, or headphones are unplugged, the phone stays quiet
 until a deliberate play: a local play (notification, lock screen, headset), a paused → playing

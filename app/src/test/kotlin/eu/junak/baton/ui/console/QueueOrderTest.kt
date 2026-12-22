@@ -6,6 +6,14 @@ import org.junit.Test
 
 class QueueOrderTest {
     @Test
+    fun queueRequestsRespectBoundaryAndDeduplicateMisses() {
+        val ids = (1..502).toList() + listOf(1, 502)
+        val requests = queueRequests(ids, setOf(1))
+        assertEquals(listOf(500, 1), requests.map { it.size })
+        assertEquals((2..502).toList(), requests.flatten())
+    }
+
+    @Test
     fun `drag is discarded when another controller changed the queue`() {
         assertNull(moveQueueSlot(listOf(7, 9, 10), 0, 2, expectedQueue = listOf(7, 9)))
         assertEquals(listOf(9, 7), moveQueueSlot(listOf(7, 9), 0, 1, expectedQueue = listOf(7, 9)))

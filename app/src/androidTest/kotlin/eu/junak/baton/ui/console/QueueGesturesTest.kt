@@ -38,7 +38,7 @@ class QueueGesturesTest {
                     ui.value,
                     QueueCallbacks(
                         onMove = { from, to, expected -> moves += Triple(from, to, expected) },
-                        onJump = { plays++ }, onRemove = {}, onClear = {}, coverUrl = { null },
+                        onJump = { _, _ -> plays++ }, onRemove = { _, _ -> }, onClear = {}, onRetry = {}, coverUrl = { null },
                     ),
                     Modifier.fillMaxSize(), PaddingValues(16.dp),
                 )

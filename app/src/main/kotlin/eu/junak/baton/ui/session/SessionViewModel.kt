@@ -16,6 +16,7 @@ import eu.junak.baton.core.sync.ConnectionStatus
 import eu.junak.baton.core.sync.SyncClient
 import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -75,6 +77,8 @@ class SessionViewModel @Inject constructor(
         /** The active mode lets several speakers play together. */
         val multipleOutputs: Boolean = false,
         val savingOutputs: Boolean = false,
+        val loadFailed: Boolean = false,
+        val saveFailed: Boolean = false,
         val cues: List<CueItem> = emptyList(),
         val soundboardId: String? = null,
         val soundboardName: String? = null,
@@ -85,39 +89,38 @@ class SessionViewModel @Inject constructor(
         val loops: List<LoopItem> = emptyList(),
     )
 
-    /** Everything fetched per active mode, replaced atomically on mode change. */
-    private data class ModeData(
-        val detail: ModeDetail? = null,
-        val presets: List<PresetManifest> = emptyList(),
-        val playlists: List<PlaylistMeta> = emptyList(),
-    )
-
-    private val modes = MutableStateFlow<List<ModeSummary>>(emptyList())
+    private val refresh = MutableStateFlow(0)
     private val modeData = MutableStateFlow(ModeData())
+    private val saveFailure = MutableStateFlow<String?>(null)
     private val savingOutputs = MutableStateFlow(false)
 
     val uiState: StateFlow<UiState> =
         combine(
             syncClient.status,
-            syncClient.state,
-            modes,
+            syncClient.liveState,
             modeData,
             savingOutputs,
-        ) { status, state, modeList, data, saving ->
+            saveFailure,
+        ) { status, state, loaded, saving, failedMode ->
             val activeModeId = state?.activeModeId
+            val data = loaded.takeIf { it.request?.id == activeModeId &&
+                it.request?.revision == state?.presetRevision &&
+                it.request?.epoch == syncClient.connectionEpoch.value } ?: ModeData()
             val detail = data.detail
             val board = detail?.let { d ->
                 val id = state?.activeSoundboardId ?: d.defaultSoundboard
                 id?.let { d.soundboards[it] } ?: d.soundboards.values.firstOrNull()
             }
             val activePresetIds = state?.activePresetIds.orEmpty().toSet()
-            val playlistIdByName = data.playlists.associate { it.name to it.id }
+            val playlistIdByName = playlistIdsByName(data.playlists)
             UiState(
                 connected = status == ConnectionStatus.CONNECTED,
-                modes = modeList.map { ModeItem(it.id, it.name, it.id == activeModeId) },
+                modes = loaded.modes.map { ModeItem(it.id, it.name, it.id == activeModeId) },
                 activeModeId = activeModeId,
                 multipleOutputs = state?.multipleOutputs == true,
                 savingOutputs = saving,
+                loadFailed = data.failed,
+                saveFailed = failedMode != null && failedMode == activeModeId,
                 cues = detail?.cues?.values
                     ?.map { CueItem(it.id, it.name, it.description) }
                     ?.sortedBy { it.name }
@@ -137,33 +140,25 @@ class SessionViewModel @Inject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState())
 
     init {
-        refreshModes()
-        // Pull everything the active mode scopes (soundboards/cues/interrupts,
-        // EQ presets, playlists-for-interrupt-resolution) whenever it changes.
         viewModelScope.launch {
-            syncClient.state.map { it?.activeModeId }.distinctUntilChanged().collect { id ->
-                modeData.value = if (id == null) {
-                    ModeData()
-                } else {
-                    coroutineScope {
-                        val detail = async { runCatching { modesApi.detail(id) }.getOrNull() }
-                        val presets = async { runCatching { modesApi.presets(id) }.getOrNull() }
-                        val playlists = async { runCatching { playlistsApi.list(id) }.getOrNull() }
-                        ModeData(
-                            detail = detail.await(),
-                            presets = presets.await().orEmpty(),
-                            playlists = playlists.await().orEmpty(),
-                        )
-                    }
-                }
+            val requests = combine(syncClient.liveState, syncClient.connectionEpoch, refresh) { state, epoch, attempt ->
+                state?.let { ModeRequest(it.activeModeId, it.presetRevision, epoch, attempt) }
             }
+            loadSessionModes(requests, modesApi, playlistsApi) { modeData.value = it }
         }
     }
 
-    private fun refreshModes() {
-        viewModelScope.launch {
-            runCatching { modesApi.list() }.onSuccess { modes.value = it }
-        }
+    fun retry() {
+        saveFailure.value = null
+        refresh.value++
+    }
+
+    private fun isCurrentMode(): Boolean {
+        val state = syncClient.liveState.value ?: return false
+        val request = modeData.value.request ?: return false
+        return request.id != null && request.id == state.activeModeId &&
+            request.id == uiState.value.activeModeId && request.revision == state.presetRevision &&
+            request.epoch == syncClient.connectionEpoch.value && request.attempt == refresh.value
     }
 
     private fun interruptItem(
@@ -210,24 +205,35 @@ class SessionViewModel @Inject constructor(
 
     /** Save the active mode's speaker policy; the switch follows PlayerState. */
     fun setMultipleOutputs(enabled: Boolean) {
-        val modeId = syncClient.state.value?.activeModeId ?: return
+        if (!isCurrentMode()) return
+        val modeId = syncClient.liveState.value?.activeModeId ?: return
         if (savingOutputs.value) return
         savingOutputs.value = true
         viewModelScope.launch {
-            runCatching { modesApi.update(modeId, ModeUpdate(multipleOutputs = enabled)) }
-            savingOutputs.value = false
+            saveFailure.value = null
+            try {
+                modesApi.update(modeId, ModeUpdate(multipleOutputs = enabled))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                saveFailure.value = modeId
+            } finally {
+                savingOutputs.value = false
+            }
         }
     }
 
-    fun fireCue(id: String) = syncClient.send(Action.FireCue(id))
+    fun fireCue(id: String) = isCurrentMode() && syncClient.send(Action.FireCue(id))
 
     fun fireSfx(file: String) {
+        if (!isCurrentMode()) return
         val board = uiState.value.soundboardId ?: return
         syncClient.send(Action.FireSfx(soundboardId = board, itemPath = file))
     }
 
     /** Start a server-driven repeating SFX (shows on every client's loops panel). */
     fun startLoop(name: String, file: String, intervalS: Double) {
+        if (!isCurrentMode()) return
         val board = uiState.value.soundboardId ?: return
         syncClient.send(
             Action.StartLoop(
@@ -241,14 +247,16 @@ class SessionViewModel @Inject constructor(
     }
 
     fun togglePreset(id: String) {
+        if (!isCurrentMode()) return
         val active = syncClient.state.value?.activePresetIds.orEmpty()
         val next = if (id in active) active - id else active + id
         syncClient.send(Action.SetActivePresets(next))
     }
 
-    fun clearPresets() = syncClient.send(Action.SetActivePresets(emptyList()))
+    fun clearPresets() = isCurrentMode() && syncClient.send(Action.SetActivePresets(emptyList()))
 
     fun fireInterrupt(item: InterruptItem) {
+        if (!isCurrentMode()) return
         val template = item.template
         val sfxItem = template.soundboardItem
         when {
@@ -275,4 +283,56 @@ class SessionViewModel @Inject constructor(
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
     }
+}
+
+internal data class ModeRequest(val id: String?, val revision: Int, val epoch: Int, val attempt: Int)
+
+internal data class ModeData(
+    val request: ModeRequest? = null,
+    val modes: List<ModeSummary> = emptyList(),
+    val detail: ModeDetail? = null,
+    val presets: List<PresetManifest> = emptyList(),
+    val playlists: List<PlaylistMeta> = emptyList(),
+    val failed: Boolean = false,
+)
+
+internal fun playlistIdsByName(playlists: List<PlaylistMeta>): Map<String, Int> =
+    playlists.groupBy { it.name }.mapValues { (_, matches) -> matches.minOf { it.id } }
+
+internal suspend fun loadSessionModes(
+    requests: Flow<ModeRequest?>,
+    modesApi: ModesApi,
+    playlistsApi: PlaylistsApi,
+    publish: (ModeData) -> Unit,
+) {
+    var modes = emptyList<ModeSummary>()
+    requests.distinctUntilChanged().collectLatest { request ->
+        publish(ModeData(request, modes))
+        if (request == null) return@collectLatest
+        val id = request.id
+        val result = coroutineScope {
+            val list = async { sessionResult { modesApi.list() } }
+            val detail = async { id?.let { sessionResult { modesApi.detail(it) } } }
+            val presets = async { id?.let { sessionResult { modesApi.presets(it) } } }
+            val playlists = async { id?.let { sessionResult { playlistsApi.list(it) } } }
+            val summaries = list.await()
+            val mode = detail.await()?.takeIf { it.id == id }
+            val manifests = presets.await()
+            val references = playlists.await()
+            modes = summaries ?: modes
+            ModeData(
+                request, modes, mode, manifests.orEmpty(), references.orEmpty(),
+                failed = summaries == null || (id != null && (mode == null || manifests == null || references == null)),
+            )
+        }
+        publish(result)
+    }
+}
+
+private suspend fun <T> sessionResult(fetch: suspend () -> T): T? = try {
+    fetch()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null // Exposed as a retryable failure alongside the data that did load.
 }

@@ -84,6 +84,17 @@ class SerializationTest {
     }
 
     @Test
+    fun playbackGuardsAreOptionalForLegacyAndManualActions() {
+        fun encode(action: Action) = ProtocolJson.encodeToString<Action>(action)
+        assertEquals("{\"type\":\"ambient_skip_next\"}", encode(Action.AmbientSkipNext()))
+        assertEquals("{\"type\":\"ambient_skip_next\",\"from_track_id\":7,\"position_epoch\":4}", encode(Action.AmbientSkipNext(7, 4)))
+        assertEquals("{\"type\":\"interrupt_skip_next\",\"from_track_id\":7,\"position_epoch\":4}", encode(Action.InterruptSkipNext(7, 4)))
+        assertEquals("{\"type\":\"position_report\",\"position_ms\":0,\"track_id\":7,\"position_epoch\":4}", encode(Action.PositionReport(0, 7, 4)))
+        assertEquals("{\"type\":\"ambient_set_queue\",\"track_ids\":[7],\"expected_queue\":[7,7]}", encode(Action.AmbientSetQueue(listOf(7), listOf(7, 7))))
+        assertEquals("{\"type\":\"ambient_jump_queue\",\"position\":1,\"expected_queue\":[7,7]}", encode(Action.AmbientJumpQueue(1, listOf(7, 7))))
+    }
+
+    @Test
     fun `preset action carries ordered ids`() {
         assertEquals(
             "{\"type\":\"set_active_presets\",\"preset_ids\":[\"cave\",\"radio\"]}",

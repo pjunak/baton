@@ -30,6 +30,17 @@ class PlaybackController @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _enabled = MutableStateFlow(false)
+    private val _outputFailed = MutableStateFlow(false)
+    val outputFailed = _outputFailed.asStateFlow()
+
+    fun releaseFailedOutput() {
+        setEnabled(false)
+        _outputFailed.value = true
+    }
+
+    fun acknowledgeFailure() {
+        _outputFailed.value = false
+    }
 
     /**
      * Whether the speaker role is on. This is LOCAL role state, not live
@@ -67,7 +78,7 @@ class PlaybackController @Inject constructor(
                         ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
                     }.onFailure {
                         Log.e(TAG, "Could not start the speaker service", it)
-                        setEnabled(false)
+                        releaseFailedOutput()
                     }
                 }
             }
@@ -79,16 +90,16 @@ class PlaybackController @Inject constructor(
      * [outputDeviceIds] replaces the output set for an explicit operator choice.
      * Reconnect never replays this mutation against an old snapshot.
      */
-    fun setEnabled(on: Boolean, outputDeviceIds: List<String>? = null) {
+    fun setEnabled(on: Boolean, outputDeviceIds: List<String>? = null): Boolean {
         if (on) {
             role.onJoinRequested()
         } else {
             _enabled.value = false
             role.onLeaveRequested(SystemClock.elapsedRealtime())
         }
-        val current = syncClient.liveState.value?.activeOutputDeviceIds ?: return
+        val current = syncClient.liveState.value?.activeOutputDeviceIds ?: return false
         val next = outputDeviceIds ?: if (on) (current + deviceId).distinct() else current - deviceId
-        if (next != current) syncClient.send(Action.SetActiveOutputs(next))
+        return next == current || syncClient.send(Action.SetActiveOutputs(next))
     }
 
     /**
@@ -99,8 +110,7 @@ class PlaybackController @Inject constructor(
      */
     fun claimSoleOutput(): Boolean {
         if (!isSoleOutputCandidate(syncClient.liveState.value, deviceId)) return false
-        setEnabled(true, outputDeviceIds = listOf(deviceId))
-        return true
+        return setEnabled(true, outputDeviceIds = listOf(deviceId))
     }
 
     private companion object {

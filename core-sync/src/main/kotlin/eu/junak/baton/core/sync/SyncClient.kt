@@ -8,6 +8,7 @@ import eu.junak.baton.core.network.ServerConfig
 import eu.junak.baton.core.network.data.NetworkStore
 import eu.junak.baton.core.network.url.ServerUrl
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -54,14 +56,24 @@ internal fun shouldAcceptStateChange(current: PlayerState?, incoming: PlayerStat
  * authenticated automatically.
  */
 @Singleton
-class SyncClient @Inject constructor(
-    private val okHttpClient: OkHttpClient,
-    private val serverConfig: ServerConfig,
-    private val networkStore: NetworkStore,
-    private val networkMonitor: NetworkMonitor,
+class SyncClient internal constructor(
+    private val sockets: WebSocket.Factory,
+    private val baseUrl: () -> HttpUrl?,
+    private val clientId: () -> String,
+    private val online: StateFlow<Boolean>,
     private val json: Json,
+    private val scope: CoroutineScope,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject constructor(
+        okHttpClient: OkHttpClient,
+        serverConfig: ServerConfig,
+        networkStore: NetworkStore,
+        networkMonitor: NetworkMonitor,
+        json: Json,
+    ) : this(
+        okHttpClient, serverConfig::baseUrlOrNull, { networkStore.clientId }, networkMonitor.online,
+        json, CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
 
     private val _state = MutableStateFlow<PlayerState?>(null)
 
@@ -129,9 +141,9 @@ class SyncClient @Inject constructor(
         // The moment a validated network (re)appears, connect NOW instead of
         // sleeping out whatever backoff accumulated while offline. This is
         // what makes app-open and Wi-Fi->cell handovers feel instant.
-        scope.launch {
-            networkMonitor.online.collect { online ->
-                if (online && wantConnected && _status.value != ConnectionStatus.CONNECTED) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            online.collect { available ->
+                if (available && wantConnected && _status.value != ConnectionStatus.CONNECTED) {
                     reconnectNow()
                 }
             }
@@ -162,9 +174,26 @@ class SyncClient @Inject constructor(
     }
 
     /** Send a typed action over the socket. Returns false if not connected. */
+    @Synchronized
     fun send(action: Action): Boolean {
-        val socket = webSocket ?: return false
-        return socket.send(json.encodeToString(Action.serializer(), action))
+        val socket = webSocket
+        if (socket == null || _liveState.value == null || _status.value != ConnectionStatus.CONNECTED) {
+            _errors.tryEmit("Waiting for the server. Try the action again when connected.")
+            return false
+        }
+        if (socket.send(json.encodeToString(Action.serializer(), action))) return true
+        _errors.tryEmit("Action was not sent. Reconnecting.")
+        retire(socket)
+        return false
+    }
+
+    private fun retire(socket: WebSocket) {
+        if (!isCurrent(socket)) return
+        webSocket = null
+        _liveState.value = null
+        _status.value = ConnectionStatus.DISCONNECTED
+        socket.cancel()
+        scheduleReconnect()
     }
 
     fun setDeviceVolume(deviceId: String, volume: Double) {
@@ -173,21 +202,18 @@ class SyncClient @Inject constructor(
 
     @Synchronized
     private fun openSocket() {
+        if (!wantConnected) return
         _liveState.value = null
         _connectionEpoch.value += 1
-        val base = serverConfig.baseUrlOrNull()
+        webSocket?.cancel()
+        webSocket = null
+        val base = baseUrl()
         if (base == null) {
             _status.value = ConnectionStatus.DISCONNECTED
             return
         }
-        // Supersede any previous socket (two ViewModels observing DISCONNECTED
-        // can both call connect()) — without this, the orphan keeps feeding
-        // stale state into _state and its eventual close schedules a rogue
-        // reconnect. Its late callbacks are ignored via the identity guard.
-        webSocket?.cancel()
-        webSocket = null
         _status.value = ConnectionStatus.CONNECTING
-        if (!networkMonitor.online.value) {
+        if (!online.value) {
             // No validated network: an attempt now can only fail (the spurious
             // "Unable to resolve host" at app open). Stay in CONNECTING; the
             // network-regain collector fires the real attempt the moment the
@@ -196,7 +222,7 @@ class SyncClient @Inject constructor(
             return
         }
         val request = Request.Builder().url(ServerUrl.wsUrl(base)).build()
-        webSocket = okHttpClient.newWebSocket(request, Listener())
+        webSocket = sockets.newWebSocket(request, Listener())
     }
 
     private fun scheduleReconnect() {
@@ -225,26 +251,19 @@ class SyncClient @Inject constructor(
     private fun isCurrent(socket: WebSocket): Boolean = socket === webSocket
 
     private inner class Listener : WebSocketListener() {
-        private var hasStateThisConnection = false
-
-        override fun onOpen(webSocket: WebSocket, response: Response) {
+        override fun onOpen(webSocket: WebSocket, response: Response) = synchronized(this@SyncClient) {
             if (!isCurrent(webSocket)) {
                 webSocket.cancel()
                 return
             }
-            reconnectAttempts = 0
-            _lastFailure.value = null
-            // Register before exposing the connection to action senders.
-            webSocket.send(
-                json.encodeToString(
-                    Action.serializer(),
-                    Action.Register(name = deviceName, clientId = networkStore.clientId),
-                ),
-            )
-            _status.value = ConnectionStatus.CONNECTED
+            val register = Action.Register(name = deviceName, clientId = clientId())
+            if (!webSocket.send(json.encodeToString(Action.serializer(), register))) {
+                _lastFailure.value = "Registration could not be sent"
+                retire(webSocket)
+            }
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@SyncClient) {
             if (!isCurrent(webSocket)) return
             val message = try {
                 json.decodeFromString(ServerMessage.serializer(), text)
@@ -272,34 +291,31 @@ class SyncClient @Inject constructor(
         }
 
         private fun acceptState(incoming: PlayerState) {
-            if (!hasStateThisConnection || shouldAcceptStateChange(_state.value, incoming)) {
-                _state.value = incoming
-                _liveState.value = incoming
-                hasStateThisConnection = true
-            }
+            // liveState is cleared at each attempt. A restarted server may have
+            // a lower first revision than the last one shown while offline.
+            if (!shouldAcceptStateChange(_liveState.value, incoming)) return
+            reconnectAttempts = 0
+            _lastFailure.value = null
+            _state.value = incoming
+            _liveState.value = incoming
+            _status.value = ConnectionStatus.CONNECTED
         }
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            webSocket.close(NORMAL_CLOSURE, null)
-        }
-
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = synchronized(this@SyncClient) {
             if (!isCurrent(webSocket)) return
             _liveState.value = null
             _status.value = ConnectionStatus.DISCONNECTED
-            scheduleReconnect()
+            if (!webSocket.close(NORMAL_CLOSURE, null)) retire(webSocket)
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = synchronized(this@SyncClient) {
+            retire(webSocket)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = synchronized(this@SyncClient) {
             if (!isCurrent(webSocket)) return
-            _liveState.value = null
-            _status.value = ConnectionStatus.DISCONNECTED
-            // Transport failures are NOT toasted (reconnect is automatic, and at
-            // app open a DNS race would spam "Unable to resolve host" for a
-            // connection that heals itself a second later). The banner shows the
-            // status; lastFailure gives it the why if the outage persists.
             _lastFailure.value = t.message ?: "Connection lost"
-            scheduleReconnect()
+            retire(webSocket)
         }
     }
 

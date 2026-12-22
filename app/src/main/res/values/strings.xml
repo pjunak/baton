@@ -27,6 +27,7 @@
     <string name="console_repeat_all">Repeat the whole queue</string>
     <string name="console_repeat_one">Repeat the current track</string>
     <string name="console_up_next">Up next (%1$d)</string>
+    <string name="console_retry_titles">Some titles could not load. Retry</string>
     <string name="console_play_queue">Play %1$s now</string>
     <string name="console_reorder_queue">Reorder %1$s</string>
     <string name="console_move_queue_up">Move up</string>
@@ -86,6 +87,10 @@
         <item quantity="one">%1$d track</item>
         <item quantity="other">%1$d tracks</item>
     </plurals>
+    <string name="session_load_failed">Some session controls could not be loaded.</string>
+    <string name="session_save_failed">Speaker settings could not be saved. Reload and try the switch again.</string>
+    <string name="session_reload">Reload session</string>
+    <string name="speaker_failed">Phone audio stopped. Select this phone again in Devices to retry.</string>
     <string name="session_modes">Modes</string>
     <string name="session_no_modes">No modes configured on the server.</string>
     <string name="session_multiple_outputs">Play on several speakers at once</string>

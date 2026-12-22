@@ -120,7 +120,7 @@ class PlaybackService : Service() {
     /** Track metadata + cover-art caches for the notification/session, plus the
      *  last (track, playing) we posted. Art entries can be null = "no art". */
     private val trackCache = mutableMapOf<Int, Track>()
-    private val artCache = mutableMapOf<Int, CoverArt?>()
+    private val artCache = mutableMapOf<Int, CoverArt>()
     private var notifiedTrackId: Int? = null
     private var notifiedPlaying: Boolean = false
     private var notifiedReconnecting: Boolean = false
@@ -130,7 +130,8 @@ class PlaybackService : Service() {
     /**
      * The player the media session sees. Transport commands become server actions
      * (the server broadcasts, [reconcile] applies the result to the real player);
-     * everything else passes through so position/state reporting stays truthful.
+     * expose read access and only the transport operations routed above.
+     * Local stop, seek, repeat, shuffle and queue edits must never diverge from Music.
      * Next/previous are force-advertised — the local player holds a single item,
      * which would otherwise hide the skip buttons the whole app exists for.
      */
@@ -144,7 +145,7 @@ class PlaybackService : Service() {
         override fun pause() = setPlayWhenReady(false)
 
         override fun seekToNext() {
-            syncClient.send(Action.AmbientSkipNext)
+            syncClient.send(Action.AmbientSkipNext())
         }
 
         override fun seekToNextMediaItem() = seekToNext()
@@ -156,8 +157,11 @@ class PlaybackService : Service() {
         override fun seekToPreviousMediaItem() = seekToPrevious()
 
         override fun getAvailableCommands(): Player.Commands =
-            super.getAvailableCommands().buildUpon()
+            Player.Commands.Builder()
                 .addAll(
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_METADATA,
                     Player.COMMAND_PLAY_PAUSE,
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -196,10 +200,8 @@ class PlaybackService : Service() {
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    // Make failures visible and allow a later canonical state
-                    // emission to reload the same track instead of leaving the
-                    // service permanently idle behind an active output badge.
                     loadedTrackId = null
+                    playbackController.releaseFailedOutput()
                     Log.e(TAG, "Phone output playback failed", error)
                 }
 
@@ -336,7 +338,7 @@ class PlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_NEXT -> {
-                syncClient.send(Action.AmbientSkipNext)
+                syncClient.send(Action.AmbientSkipNext())
                 return START_NOT_STICKY
             }
             ACTION_PREV -> {
@@ -609,7 +611,7 @@ class PlaybackService : Service() {
                 if (artCache.size >= ART_CACHE_MAX) {
                     artCache.keys.take(artCache.size - ART_CACHE_MAX + 1).forEach(artCache::remove)
                 }
-                artCache[trackId] = fetchCoverArt(trackId)
+                fetchCoverArt(trackId)?.let { artCache[trackId] = it }
             }
             if (notifiedTrackId == trackId) {
                 pushSessionMetadata(trackId)

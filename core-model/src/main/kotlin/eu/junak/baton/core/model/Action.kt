@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package eu.junak.baton.core.model
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,8 +12,8 @@ import kotlinx.serialization.Serializable
  * discriminator is written, e.g. `ProtocolJson.encodeToString<Action>(action)`.
  *
  * Field value-range constraints (volume 0..1, fade ≤ 10 000 ms, …) are enforced
- * server-side; this model only describes shape. Guests may send only [Register];
- * everything else requires an authenticated socket.
+ * server-side; this model only describes shape. Guests can register and active outputs can report
+ * their position. Control actions require an authenticated socket.
  */
 @Serializable
 sealed interface Action {
@@ -47,7 +50,11 @@ sealed interface Action {
     @SerialName("position_report")
     /** [trackId] names the track the position belongs to, so the server can
      *  drop a report that crossed a track change. */
-    data class PositionReport(val positionMs: Int, val trackId: Int? = null) : Action
+    data class PositionReport(
+        val positionMs: Int,
+        val trackId: Int? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val positionEpoch: Int? = null,
+    ) : Action
 
     // --- ambient lane -----------------------------------------------------
 
@@ -57,11 +64,17 @@ sealed interface Action {
 
     @Serializable
     @SerialName("ambient_set_queue")
-    data class AmbientSetQueue(val trackIds: List<Int> = emptyList()) : Action
+    data class AmbientSetQueue(
+        val trackIds: List<Int> = emptyList(),
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val expectedQueue: List<Int>? = null,
+    ) : Action
 
     @Serializable
     @SerialName("ambient_jump_queue")
-    data class AmbientJumpQueue(val position: Int) : Action
+    data class AmbientJumpQueue(
+        val position: Int,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val expectedQueue: List<Int>? = null,
+    ) : Action
 
     @Serializable
     @SerialName("ambient_enqueue")
@@ -73,7 +86,10 @@ sealed interface Action {
 
     @Serializable
     @SerialName("ambient_skip_next")
-    data object AmbientSkipNext : Action
+    data class AmbientSkipNext(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val fromTrackId: Int? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val positionEpoch: Int? = null,
+    ) : Action
 
     @Serializable
     @SerialName("ambient_skip_prev")
@@ -144,7 +160,10 @@ sealed interface Action {
 
     @Serializable
     @SerialName("interrupt_skip_next")
-    data object InterruptSkipNext : Action
+    data class InterruptSkipNext(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val fromTrackId: Int? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val positionEpoch: Int? = null,
+    ) : Action
 
     @Serializable
     @SerialName("interrupt_seek")

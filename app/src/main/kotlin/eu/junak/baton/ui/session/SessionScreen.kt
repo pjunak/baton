@@ -62,13 +62,21 @@ import eu.junak.baton.ui.theme.BatonSpacing
 @Composable
 fun SessionScreen(viewModel: SessionViewModel = hiltViewModel()) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    var loopTarget by remember { mutableStateOf<SessionViewModel.SoundItem?>(null) }
+    var loopTarget by remember(ui.activeModeId, ui.soundboardId) { mutableStateOf<SessionViewModel.SoundItem?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(BatonSpacing.Medium),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        if (ui.loadFailed || ui.saveFailed) {
+            item {
+                Hint(stringResource(if (ui.saveFailed) R.string.session_save_failed else R.string.session_load_failed))
+                TextButton(onClick = viewModel::retry, enabled = ui.connected) {
+                    Text(stringResource(R.string.session_reload))
+                }
+            }
+        }
         // --- Modes ----------------------------------------------------------
         item { SectionHeader(stringResource(R.string.session_modes)) }
         item {
