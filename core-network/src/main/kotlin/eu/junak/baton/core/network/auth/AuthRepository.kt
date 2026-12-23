@@ -8,6 +8,7 @@ import eu.junak.baton.core.network.data.NetworkStore
 import eu.junak.baton.core.network.url.ServerUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,6 +32,22 @@ sealed interface LoginResult {
     data object InvalidCredentials : LoginResult
 
     data class Error(val message: String) : LoginResult
+}
+
+/** What the server says about the stored session. */
+enum class SessionCheck { SIGNED_IN, SIGNED_OUT, UNKNOWN }
+
+/** Only a 401 proves the session is gone. A timeout, a failing proxy or a
+ *  captive portal's page says nothing about it, so the sign-in is kept. */
+internal suspend fun checkSession(me: suspend () -> UserInfo): SessionCheck = try {
+    me()
+    SessionCheck.SIGNED_IN
+} catch (e: HttpException) {
+    if (e.code() == HTTP_UNAUTHORIZED) SessionCheck.SIGNED_OUT else SessionCheck.UNKNOWN
+} catch (_: IOException) {
+    SessionCheck.UNKNOWN
+} catch (_: SerializationException) {
+    SessionCheck.UNKNOWN
 }
 
 /**
@@ -91,6 +108,8 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    suspend fun checkSession(): SessionCheck = withContext(Dispatchers.IO) { checkSession(authApi::me) }
+
     suspend fun logout(): Unit = withContext(Dispatchers.IO) {
         try {
             authApi.logout()
@@ -100,8 +119,6 @@ class AuthRepository @Inject constructor(
             cookieJar.clear()
         }
     }
-
-    private companion object {
-        const val HTTP_UNAUTHORIZED = 401
-    }
 }
+
+private const val HTTP_UNAUTHORIZED = 401

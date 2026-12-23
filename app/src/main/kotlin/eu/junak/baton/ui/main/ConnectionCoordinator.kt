@@ -16,8 +16,12 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-internal fun shouldKeepSyncConnected(uiStarted: Boolean, speakerEnabled: Boolean): Boolean =
-    uiStarted || speakerEnabled
+/** Without a sign-in the server only offers guest access, which Baton does not use. */
+internal fun shouldKeepSyncConnected(
+    uiStarted: Boolean,
+    speakerEnabled: Boolean,
+    signInNeeded: Boolean,
+): Boolean = !signInNeeded && (uiStarted || speakerEnabled)
 
 /**
  * Keeps realtime sync alive only while somebody needs it: the visible controller UI, or the
@@ -37,7 +41,7 @@ class ConnectionCoordinator @Inject constructor(
 
     init {
         scope.launch {
-            combine(uiStarted, playbackController.enabled, ::shouldKeepSyncConnected)
+            combine(uiStarted, playbackController.enabled, syncClient.signInNeeded, ::shouldKeepSyncConnected)
                 .distinctUntilChanged()
                 .collectLatest { needed ->
                     if (needed) {

@@ -58,6 +58,11 @@ class PlaybackController @Inject constructor(
     private val role = SpeakerRoleReducer()
 
     init {
+        // The room is unreachable without a sign-in, so the speaker stops with it,
+        // also when no screen is left to do so.
+        scope.launch {
+            syncClient.signInNeeded.collect { needed -> if (needed) setEnabled(false) }
+        }
         scope.launch {
             combine(syncClient.liveState, syncClient.connectionEpoch, ::Pair).collect { (state, epoch) ->
                 val decision = if (state == null) {

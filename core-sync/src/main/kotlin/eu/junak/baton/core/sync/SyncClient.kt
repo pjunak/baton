@@ -5,6 +5,8 @@ import eu.junak.baton.core.model.PlayerState
 import eu.junak.baton.core.model.ServerMessage
 import eu.junak.baton.core.network.NetworkMonitor
 import eu.junak.baton.core.network.ServerConfig
+import eu.junak.baton.core.network.auth.AuthRepository
+import eu.junak.baton.core.network.auth.SessionCheck
 import eu.junak.baton.core.network.data.NetworkStore
 import eu.junak.baton.core.network.url.ServerUrl
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +63,7 @@ class SyncClient internal constructor(
     private val baseUrl: () -> HttpUrl?,
     private val clientId: () -> String,
     private val online: StateFlow<Boolean>,
+    private val checkSession: suspend () -> SessionCheck,
     private val json: Json,
     private val scope: CoroutineScope,
 ) {
@@ -69,10 +72,11 @@ class SyncClient internal constructor(
         serverConfig: ServerConfig,
         networkStore: NetworkStore,
         networkMonitor: NetworkMonitor,
+        authRepository: AuthRepository,
         json: Json,
     ) : this(
         okHttpClient, serverConfig::baseUrlOrNull, { networkStore.clientId }, networkMonitor.online,
-        json, CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        authRepository::checkSession, json, CoroutineScope(SupervisorJob() + Dispatchers.IO),
     )
 
     private val _state = MutableStateFlow<PlayerState?>(null)
@@ -115,15 +119,18 @@ class SyncClient internal constructor(
      *  explained without toasting every self-healing reconnect attempt. */
     val lastFailure: StateFlow<String?> = _lastFailure.asStateFlow()
 
-    private val _sessionExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _signInNeeded = MutableStateFlow(false)
 
-    /** Fires when the server tells us the session is gone: a coded
-     *  `session_expired`/`session_revoked` frame (session died mid-connection),
-     *  or the guest-rejection an action gets after reconnecting with a dead
-     *  cookie (the WS upgrade *succeeds* as guest, so there's no 401 to catch).
-     *  The app routes this to the re-login flow instead of letting the user
-     *  strand on a connected-but-powerless Console. */
-    val sessionExpired: SharedFlow<Unit> = _sessionExpired.asSharedFlow()
+    /** The server confirmed that this device's session is gone, and the socket
+     *  is closed. This is state rather than an event, so it reaches a screen
+     *  that was closed or in the background; only [onSignedIn] clears it. */
+    val signInNeeded: StateFlow<Boolean> = _signInNeeded.asStateFlow()
+
+    /** The server listed this device on the current connection. It lists
+     *  devices only for signed-in clients; everyone else sees an empty list. */
+    private var signedIn = false
+
+    private var sessionCheck: Job? = null
 
     @Volatile private var webSocket: WebSocket? = null
 
@@ -167,10 +174,39 @@ class SyncClient internal constructor(
         _lastFailure.value = null
         reconnectJob?.cancel()
         reconnectJob = null
+        sessionCheck?.cancel()
         webSocket?.close(NORMAL_CLOSURE, null)
         webSocket = null
         _liveState.value = null
         _status.value = ConnectionStatus.DISCONNECTED
+    }
+
+    /** A fresh sign-in succeeded; the caller may connect again. */
+    fun onSignedIn() {
+        _signInNeeded.value = false
+    }
+
+    private fun loseSession() {
+        _signInNeeded.value = true
+        disconnect()
+    }
+
+    /** A dead cookie does not fail the socket: the server lets it in as a guest
+     *  and never says so. Ask over REST, and act only on a definite answer that
+     *  still concerns this connection. */
+    private fun askAboutSession(socket: WebSocket, afterMs: Long) {
+        sessionCheck?.cancel()
+        sessionCheck = scope.launch {
+            delay(afterMs)
+            var answer = checkSession()
+            while (answer == SessionCheck.UNKNOWN) {
+                delay(UNANSWERED_RETRY_MS)
+                answer = checkSession()
+            }
+            synchronized(this@SyncClient) {
+                if (answer == SessionCheck.SIGNED_OUT && isCurrent(socket) && !signedIn) loseSession()
+            }
+        }
     }
 
     /** Send a typed action over the socket. Returns false if not connected. */
@@ -205,6 +241,8 @@ class SyncClient internal constructor(
         if (!wantConnected) return
         _liveState.value = null
         _connectionEpoch.value += 1
+        signedIn = false
+        sessionCheck?.cancel()
         webSocket?.cancel()
         webSocket = null
         val base = baseUrl()
@@ -260,7 +298,9 @@ class SyncClient internal constructor(
             if (!webSocket.send(json.encodeToString(Action.serializer(), register))) {
                 _lastFailure.value = "Registration could not be sent"
                 retire(webSocket)
+                return
             }
+            askAboutSession(webSocket, LISTED_WITHIN_MS)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@SyncClient) {
@@ -276,16 +316,12 @@ class SyncClient internal constructor(
                 is ServerMessage.StateChanged -> acceptState(message.state)
                 is ServerMessage.SfxFired -> _sfxEvents.tryEmit(message)
                 is ServerMessage.Error -> {
-                    if (message.code == "session_expired" ||
-                        message.code == "session_revoked" ||
-                        // Dead cookie at (re)connect: the upgrade succeeds as a
-                        // guest, so session loss surfaces as this rejection on
-                        // the first action instead of a coded frame.
-                        message.detail.contains("guest sessions cannot mutate")
-                    ) {
-                        _sessionExpired.tryEmit(Unit)
-                    }
                     _errors.tryEmit(message.detail)
+                    if (message.code in SESSION_LOST) {
+                        loseSession()
+                    } else if (!signedIn) {
+                        askAboutSession(webSocket, 0) // possibly refused as a guest
+                    }
                 }
             }
         }
@@ -299,6 +335,10 @@ class SyncClient internal constructor(
             _state.value = incoming
             _liveState.value = incoming
             _status.value = ConnectionStatus.CONNECTED
+            if (!signedIn && incoming.connectedDevices.any { it.deviceId == clientId() }) {
+                signedIn = true
+                sessionCheck?.cancel()
+            }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = synchronized(this@SyncClient) {
@@ -324,5 +364,10 @@ class SyncClient internal constructor(
         const val BASE_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
         const val EVENT_BUFFER = 16
+
+        /** How long a registered device may stay unlisted before we ask. */
+        const val LISTED_WITHIN_MS = 3_000L
+        const val UNANSWERED_RETRY_MS = 30_000L
+        val SESSION_LOST = setOf("session_expired", "session_revoked")
     }
 }

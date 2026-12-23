@@ -107,15 +107,7 @@ class MainViewModel @Inject constructor(
     /** The session died out from under us (expired, or revoked from another
      *  device). The screen routes to re-login — the server URL is kept, so
      *  it's one password away. */
-    val sessionLost: SharedFlow<Unit> = syncClient.sessionExpired
-
-    /** Tear down what a dead session can't drive: the speaker role (its
-     *  foreground service would otherwise outlive the sign-out screen) and
-     *  the now-guest socket (re-login reconnects with the fresh cookie). */
-    fun onSessionLost() {
-        playbackController.setEnabled(false)
-        syncClient.disconnect()
-    }
+    val signInNeeded: StateFlow<Boolean> = syncClient.signInNeeded
 
     data class PlayState(
         val isPlaying: Boolean = false,
@@ -181,6 +173,7 @@ fun MainScreen(
             viewModel.acknowledgeFailure()
         }
     }
+    val signInNeeded by viewModel.signInNeeded.collectAsStateWithLifecycle()
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val tabState = rememberSaveableStateHolder()
@@ -217,11 +210,8 @@ fun MainScreen(
         viewModel.errors.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.sessionLost.collect {
-            viewModel.onSessionLost()
-            onSignedOut() // → setup wizard, which starts at credentials (URL kept)
-        }
+    LaunchedEffect(signInNeeded) {
+        if (signInNeeded) onSignedOut() // → setup wizard, which starts at credentials (URL kept)
     }
 
     Scaffold(

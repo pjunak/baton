@@ -46,8 +46,8 @@ authenticated automatically.
 
 **Consequences.** Auth is "get it right once" plumbing. The session token is stored
 Keystore-encrypted via `SecureStore`/`NetworkStore` (SharedPreferences, not DataStore — the cookie
-jar needs synchronous reads); the password is never stored. On 401/expiry the token is dropped and
-login re-prompted (URL remembered).
+jar needs synchronous reads); the password is never stored. Once the server confirms the session is
+gone, login is re-prompted (URL remembered) and replaces the token.
 
 ---
 

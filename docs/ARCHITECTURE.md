@@ -54,8 +54,7 @@ The setup wizard accepts a server URL and operator credentials:
    WebSocket upgrade, so the authenticated cookie follows both transports.
 
 The password is never persisted. Sign-out stops local speaker playback, clears the stored server
-and session, and returns to setup. A 401 or WebSocket session-loss error follows the same re-login
-path. Cleartext HTTP and custom certificate trust are intentionally unsupported.
+and session, and returns to setup. Cleartext HTTP and custom certificate trust are intentionally unsupported.
 
 ## Synchronization and lifecycle
 
@@ -69,6 +68,14 @@ flows. A connection performs this sequence:
    A restarted server may have a lower initial revision. Failed sends are never replayed.
 4. Accept equal revisions for presence changes and reject older updates on the same connection.
 5. Reconnect with bounded exponential backoff and register again.
+
+A dead cookie does not fail the socket: the server admits it as a guest and shows it an empty device
+list. A registered device that is not listed within a few seconds, or gets an action refused before
+that, therefore asks `GET /api/auth/me`. Only a 401 on the current connection, or a coded
+`session_expired`/`session_revoked` message, ends the session. A timeout or server error keeps it
+and the question is asked again later.
+`signInNeeded` then stays set until the next sign-in: the socket closes, the phone speaker stops
+even without a screen, and the app opens the credentials step with the server URL kept.
 
 ViewModels project this state and send typed `Action`s; they do not maintain another playback
 truth. The Console seek position is the only dead-reckoned display value and snaps back to server

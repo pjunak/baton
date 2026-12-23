@@ -12,6 +12,7 @@ import eu.junak.baton.core.network.auth.LoginResult
 import eu.junak.baton.core.network.auth.ProbeResult
 import eu.junak.baton.core.network.url.ServerUrl
 import eu.junak.baton.core.network.url.UrlValidation
+import eu.junak.baton.core.sync.SyncClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ import javax.inject.Inject
 class SetupViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val serverConfig: ServerConfig,
+    private val syncClient: SyncClient,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -86,6 +88,7 @@ class SetupViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = authRepository.login(_ui.value.username, _ui.value.password)) {
                 is LoginResult.Success -> {
+                    syncClient.onSignedIn()
                     _ui.update { it.copy(busy = false) }
                     onConnected()
                 }
